@@ -1,0 +1,13 @@
+<resources>
+    <string name="app_name">Smaran</string>
+    <string name="notification_channel_name">Voice Task Reminders</string>
+    <string name="notification_channel_description">Exact-time task alerts with Marathi and English voice announcements</string>
+    <string name="tts_marathi_template">लक्ष द्या, %1$s करण्याची वेळ झाली आहे.</string>
+    <string name="tts_english_fallback">Attention, it is time for %1$s.</string>
+    <string name="permission_notifications_title">Allow Notifications</string>
+    <string name="permission_notifications_desc">Required to display reminder cards and alert controls when alarms fire.</string>
+    <string name="permission_exact_alarm_title">Allow Exact Alarms</string>
+    <string name="permission_exact_alarm_desc">Required so voice reminders announce on time even when the phone is locked or idle.</string>
+    <string name="grant_permission">Grant</string>
+    <string name="open_settings">Open Settings</string>
+</resources>

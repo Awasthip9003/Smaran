@@ -1,0 +1,6 @@
+{
+  "name": "Smaran",
+  "description": "Exact-time Marathi and English voice task reminder app with Google Sheets sync and WorkManager background synchronization.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
