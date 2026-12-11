@@ -1,20 +1,24 @@
 package com.example.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.Button
@@ -33,15 +37,23 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.example.data.SyncSettings
 import com.example.network.GoogleSheetApi
+import com.example.ui.theme.GoldGlow
+import com.example.ui.theme.HeroMidLight
+import com.example.ui.theme.HeroStartLight
 
 @Composable
 fun SheetSyncDialog(
@@ -50,32 +62,56 @@ fun SheetSyncDialog(
   onSaveAndSync: (webAppUrl: String, autoSyncEnabled: Boolean) -> Unit,
   onCopiedMessage: (String) -> Unit,
 ) {
+  val strings = AppStrings.forLanguage(settings.language)
   var url by remember(settings.sheetWebAppUrl) { mutableStateOf(settings.sheetWebAppUrl) }
   var autoSync by remember(settings.autoSyncEnabled) { mutableStateOf(settings.autoSyncEnabled) }
   var showScript by remember { mutableStateOf(false) }
   val clipboardManager = LocalClipboardManager.current
 
-  Dialog(onDismissRequest = onDismiss) {
+  Dialog(
+    onDismissRequest = onDismiss,
+    properties = DialogProperties(usePlatformDefaultWidth = false),
+  ) {
     Surface(
       shape = RoundedCornerShape(24.dp),
       color = MaterialTheme.colorScheme.surface,
-      tonalElevation = 6.dp,
+      border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).widthIn(max = 420.dp),
     ) {
       Column(
         modifier =
           Modifier.fillMaxWidth()
             .verticalScroll(rememberScrollState())
-            .padding(24.dp),
+            .padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
       ) {
-        Text(
-          text = "Google Sheets Sync",
-          style = MaterialTheme.typography.titleLarge,
-        )
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+          Box(
+            modifier =
+              Modifier.size(44.dp)
+                .clip(CircleShape)
+                .background(Brush.linearGradient(listOf(HeroStartLight, HeroMidLight))),
+            contentAlignment = Alignment.Center,
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.Sync,
+              contentDescription = null,
+              tint = GoldGlow,
+              modifier = Modifier.size(22.dp),
+            )
+          }
+          Text(
+            text = strings.sheetDialogTitle,
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+          )
+        }
 
         Text(
-          text =
-            "Paste your Google Apps Script Web App URL (deployed with doGet & doPost) to sync tasks across devices via WorkManager.",
+          text = strings.sheetDialogDesc,
           style = MaterialTheme.typography.bodyMedium,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -83,33 +119,46 @@ fun SheetSyncDialog(
         OutlinedTextField(
           value = url,
           onValueChange = { url = it },
-          label = { Text("Apps Script Web App URL") },
-          placeholder = { Text("https://script.google.com/macros/s/.../exec") },
+          label = { Text(strings.sheetUrlLabel) },
+          placeholder = {
+            Text(
+              text = "https://script.google.com/.../exec",
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          },
           singleLine = true,
+          shape = RoundedCornerShape(14.dp),
           modifier = Modifier.fillMaxWidth().testTag("sheet_url_input"),
         )
 
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.SpaceBetween,
+        Surface(
+          shape = RoundedCornerShape(14.dp),
+          color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         ) {
-          Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-            Text(
-              text = "Background WorkManager Sync",
-              style = MaterialTheme.typography.titleMedium,
-            )
-            Text(
-              text = "Sync every 15 min & after task edits",
-              style = MaterialTheme.typography.bodyMedium,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
+          Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+          ) {
+            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+              Text(
+                text = strings.autoSyncTitle,
+                style = MaterialTheme.typography.titleMedium,
+              )
+              Text(
+                text = strings.autoSyncDesc,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+            Switch(
+              checked = autoSync,
+              onCheckedChange = { autoSync = it },
+              modifier = Modifier.testTag("auto_sync_switch"),
             )
           }
-          Switch(
-            checked = autoSync,
-            onCheckedChange = { autoSync = it },
-            modifier = Modifier.testTag("auto_sync_switch"),
-          )
         }
 
         OutlinedButton(
@@ -117,7 +166,16 @@ fun SheetSyncDialog(
           modifier = Modifier.fillMaxWidth(),
           shape = RoundedCornerShape(12.dp),
         ) {
-          Text(if (showScript) "Hide Apps Script Code.gs" else "View Apps Script Code.gs Template")
+          Icon(
+            imageVector = Icons.Rounded.Code,
+            contentDescription = null,
+            modifier = Modifier.size(18.dp),
+          )
+          Spacer(Modifier.width(8.dp))
+          Text(
+            text = if (showScript) strings.hideCodeTemplate else strings.showCodeTemplate,
+            maxLines = 1,
+          )
         }
 
         if (showScript) {
@@ -144,11 +202,11 @@ fun SheetSyncDialog(
                 ) {
                   Icon(
                     imageVector = Icons.Rounded.ContentCopy,
-                    contentDescription = "Copy Code.gs",
+                    contentDescription = strings.copyBtn,
                     modifier = Modifier.size(16.dp),
                   )
                   Spacer(Modifier.width(4.dp))
-                  Text("Copy")
+                  Text(strings.copyBtn)
                 }
               }
               Text(
@@ -166,7 +224,7 @@ fun SheetSyncDialog(
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.End,
         ) {
-          TextButton(onClick = onDismiss) { Text("Cancel") }
+          TextButton(onClick = onDismiss) { Text(strings.cancel) }
           Spacer(Modifier.width(8.dp))
           Button(
             onClick = { onSaveAndSync(url, autoSync) },
@@ -179,7 +237,7 @@ fun SheetSyncDialog(
               modifier = Modifier.size(18.dp),
             )
             Spacer(Modifier.width(6.dp))
-            Text("Save & Sync")
+            Text(strings.saveAndSync)
           }
         }
       }

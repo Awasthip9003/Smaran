@@ -111,8 +111,24 @@ class TaskRepository(
     return alarmScheduler.rescheduleAll(upcoming)
   }
 
+  suspend fun saveUserName(name: String) {
+    settingsPreferences.saveUserName(name)
+  }
+
   suspend fun saveSheetWebAppUrl(url: String) {
     settingsPreferences.saveSheetWebAppUrl(url)
+  }
+
+  suspend fun setLanguage(language: AppLanguage) {
+    settingsPreferences.setLanguage(language)
+  }
+
+  suspend fun setVoicePreference(gender: VoiceGender, preferredVoiceName: String = "") {
+    settingsPreferences.setVoicePreference(gender, preferredVoiceName)
+  }
+
+  suspend fun setThemeMode(themeMode: AppThemeMode) {
+    settingsPreferences.setThemeMode(themeMode)
   }
 
   suspend fun setAutoSyncEnabled(enabled: Boolean) {

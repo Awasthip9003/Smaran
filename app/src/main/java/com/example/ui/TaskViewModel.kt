@@ -35,6 +35,7 @@ data class PermissionState(
 data class TaskUiState(
   val tasks: List<TaskEntity> = emptyList(),
   val syncSettings: SyncSettings = SyncSettings(),
+  val isSettingsLoaded: Boolean = false,
   val permissions: PermissionState = PermissionState(),
   val selectedFilter: TaskFilter = TaskFilter.ALL,
   val isSyncing: Boolean = false,
@@ -79,6 +80,7 @@ class TaskViewModel(
         TaskUiState(
           tasks = values[0] as List<TaskEntity>,
           syncSettings = values[1] as SyncSettings,
+          isSettingsLoaded = true,
           permissions = values[2] as PermissionState,
           selectedFilter = values[3] as TaskFilter,
           isSyncing = values[4] as Boolean,
@@ -154,6 +156,12 @@ class TaskViewModel(
     }
   }
 
+  fun saveUserName(name: String) {
+    val clean = name.trim()
+    if (clean.isBlank()) return
+    viewModelScope.launch { repository.saveUserName(clean) }
+  }
+
   fun saveSheetSettingsAndSync(webAppUrl: String, autoSyncEnabled: Boolean) {
     viewModelScope.launch {
       repository.saveSheetWebAppUrl(webAppUrl)
@@ -164,6 +172,38 @@ class TaskViewModel(
         bannerMessageFlow.value = "Google Sheet URL cleared (local mode active)."
       }
     }
+  }
+
+  fun setLanguage(language: com.example.data.AppLanguage) {
+    viewModelScope.launch { repository.setLanguage(language) }
+  }
+
+  fun toggleLanguage() {
+    val next =
+      when (uiState.value.syncSettings.language) {
+        com.example.data.AppLanguage.MARATHI -> com.example.data.AppLanguage.HINDI
+        com.example.data.AppLanguage.HINDI -> com.example.data.AppLanguage.ENGLISH
+        com.example.data.AppLanguage.ENGLISH -> com.example.data.AppLanguage.MARATHI
+      }
+    viewModelScope.launch { repository.setLanguage(next) }
+  }
+
+  fun setVoicePreference(
+    gender: com.example.data.VoiceGender,
+    preferredVoiceName: String = "",
+  ) {
+    viewModelScope.launch { repository.setVoicePreference(gender, preferredVoiceName) }
+  }
+
+  fun setThemeMode(themeMode: com.example.data.AppThemeMode) {
+    viewModelScope.launch { repository.setThemeMode(themeMode) }
+  }
+
+  fun toggleThemeMode(isCurrentlyDark: Boolean) {
+    val nextMode =
+      if (isCurrentlyDark) com.example.data.AppThemeMode.LIGHT
+      else com.example.data.AppThemeMode.DARK
+    viewModelScope.launch { repository.setThemeMode(nextMode) }
   }
 
   fun triggerManualSync() {

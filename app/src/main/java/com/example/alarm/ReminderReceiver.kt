@@ -24,8 +24,14 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
+import com.example.data.AppLanguage
+import com.example.data.SettingsPreferences
+import com.example.data.VoiceGender
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 class ReminderReceiver : BroadcastReceiver() {
 
@@ -44,8 +50,6 @@ class ReminderReceiver : BroadcastReceiver() {
         setReferenceCounted(false)
         acquire(WAKELOCK_TIMEOUT_MS)
       }
-
-    showReminderNotification(appContext, taskId, taskName, taskNotes)
 
     val mainHandler = Handler(Looper.getMainLooper())
     val finished = AtomicBoolean(false)
@@ -84,101 +88,151 @@ class ReminderReceiver : BroadcastReceiver() {
     // Hard safety timeout so WakeLock and PendingResult always complete cleanly.
     mainHandler.postDelayed({ cleanup() }, WAKELOCK_TIMEOUT_MS - 2_000L)
 
-    ttsInstance =
-      TextToSpeech(appContext) { status ->
-        if (status != TextToSpeech.SUCCESS) {
-          Log.e(TAG, "TextToSpeech initialization failed with status=$status")
-          cleanup()
-          return@TextToSpeech
-        }
+    CoroutineScope(Dispatchers.IO).launch {
+      val settings =
+        runCatching { SettingsPreferences(appContext).getCurrentSettings() }
+          .getOrNull()
+      val selectedLanguage = settings?.language ?: AppLanguage.MARATHI
+      val userName = settings?.userName.orEmpty()
+      val voiceGender = settings?.voiceGender ?: VoiceGender.FEMALE
+      val preferredVoiceName = settings?.preferredVoiceName.orEmpty()
 
-        val engine = ttsInstance ?: run {
-          cleanup()
-          return@TextToSpeech
-        }
+      showReminderNotification(
+        context = appContext,
+        taskId = taskId,
+        language = selectedLanguage,
+        userName = userName,
+        taskName = taskName,
+        taskNotes = taskNotes,
+        voiceGender = voiceGender,
+      )
 
-        val marathiLocale = Locale("mr", "IN")
-        val mrResult = engine.setLanguage(marathiLocale)
-        val useMarathi =
-          mrResult != TextToSpeech.LANG_MISSING_DATA &&
-            mrResult != TextToSpeech.LANG_NOT_SUPPORTED
-
-        if (!useMarathi) {
-          Log.w(TAG, "Marathi TTS unavailable ($mrResult); falling back to English")
-          engine.setLanguage(Locale.ENGLISH)
-        }
-
-        val announcementText =
-          if (useMarathi) {
-            appContext.getString(R.string.tts_marathi_template, taskName)
-          } else {
-            appContext.getString(R.string.tts_english_fallback, taskName)
-          }
-
-        val alarmAttributes =
-          AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_ALARM)
-            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-            .build()
-        engine.setAudioAttributes(alarmAttributes)
-        engine.setSpeechRate(0.95f)
-        engine.setPitch(1.0f)
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-          focusRequest =
-            AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
-              .setAudioAttributes(alarmAttributes)
-              .build()
-              .also { audioManager.requestAudioFocus(it) }
-        } else {
-          @Suppress("DEPRECATION")
-          audioManager.requestAudioFocus(
-            null,
-            AudioManager.STREAM_ALARM,
-            AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK,
-          )
-        }
-
-        val utteranceId = "smaran_${taskId.ifBlank { System.currentTimeMillis().toString() }}"
-        engine.setOnUtteranceProgressListener(
-          object : UtteranceProgressListener() {
-            override fun onStart(id: String?) = Unit
-
-            override fun onDone(id: String?) {
+      mainHandler.post {
+        if (finished.get()) return@post
+        ttsInstance =
+          TextToSpeech(appContext) { status ->
+            if (status != TextToSpeech.SUCCESS) {
+              Log.e(TAG, "TextToSpeech initialization failed with status=$status")
               cleanup()
+              return@TextToSpeech
             }
 
-            @Deprecated("Deprecated in Java")
-            override fun onError(id: String?) {
-              cleanup()
+            val engine =
+              ttsInstance
+                ?: run {
+                  cleanup()
+                  return@TextToSpeech
+                }
+
+            val desiredLocale =
+              when (selectedLanguage) {
+                AppLanguage.MARATHI -> Locale("mr", "IN")
+                AppLanguage.HINDI -> Locale("hi", "IN")
+                AppLanguage.ENGLISH -> Locale.ENGLISH
+              }
+
+            val langResult = engine.setLanguage(desiredLocale)
+            val effectiveLanguage =
+              if (
+                selectedLanguage != AppLanguage.ENGLISH &&
+                  (langResult == TextToSpeech.LANG_MISSING_DATA ||
+                    langResult == TextToSpeech.LANG_NOT_SUPPORTED)
+              ) {
+                Log.w(
+                  TAG,
+                  "TTS unavailable for ${selectedLanguage.code} ($langResult); falling back to English",
+                )
+                engine.setLanguage(Locale.ENGLISH)
+                AppLanguage.ENGLISH
+              } else {
+                selectedLanguage
+              }
+
+            val announcementText =
+              AnnouncementFormatter.formatForLanguage(
+                context = appContext,
+                language = effectiveLanguage,
+                userName = userName,
+                taskName = taskName,
+                voiceGender = voiceGender,
+              )
+
+            val alarmAttributes =
+              AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_ALARM)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                .build()
+            engine.setAudioAttributes(alarmAttributes)
+
+            VoiceSelector.applyVoicePreference(
+              engine = engine,
+              targetLanguageCode = effectiveLanguage.code,
+              gender = voiceGender,
+              preferredVoiceName = preferredVoiceName,
+            )
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+              focusRequest =
+                AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                  .setAudioAttributes(alarmAttributes)
+                  .build()
+                  .also { audioManager.requestAudioFocus(it) }
+            } else {
+              @Suppress("DEPRECATION")
+              audioManager.requestAudioFocus(
+                null,
+                AudioManager.STREAM_ALARM,
+                AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK,
+              )
             }
 
-            override fun onError(id: String?, errorCode: Int) {
-              Log.e(TAG, "TTS utterance errorCode=$errorCode")
+            val utteranceId =
+              "smaran_${taskId.ifBlank { System.currentTimeMillis().toString() }}"
+            engine.setOnUtteranceProgressListener(
+              object : UtteranceProgressListener() {
+                override fun onStart(id: String?) = Unit
+
+                override fun onDone(id: String?) {
+                  cleanup()
+                }
+
+                @Deprecated("Deprecated in Java")
+                override fun onError(id: String?) {
+                  cleanup()
+                }
+
+                override fun onError(id: String?, errorCode: Int) {
+                  Log.e(TAG, "TTS utterance errorCode=$errorCode")
+                  cleanup()
+                }
+              }
+            )
+
+            val params =
+              Bundle().apply {
+                putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f)
+                putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_ALARM)
+              }
+
+            val speakResult =
+              engine.speak(announcementText, TextToSpeech.QUEUE_FLUSH, params, utteranceId)
+            if (speakResult == TextToSpeech.ERROR) {
+              Log.e(TAG, "TTS speak() returned ERROR")
               cleanup()
             }
           }
-        )
-
-        val params =
-          Bundle().apply {
-            putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f)
-            putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_ALARM)
-          }
-
-        val speakResult = engine.speak(announcementText, TextToSpeech.QUEUE_FLUSH, params, utteranceId)
-        if (speakResult == TextToSpeech.ERROR) {
-          Log.e(TAG, "TTS speak() returned ERROR")
-          cleanup()
-        }
       }
+    }
   }
 
   private fun showReminderNotification(
     context: Context,
     taskId: String,
+    language: AppLanguage,
+    userName: String,
     taskName: String,
     taskNotes: String,
+    voiceGender: VoiceGender,
   ) {
     ensureNotificationChannel(context)
 
@@ -204,15 +258,16 @@ class ReminderReceiver : BroadcastReceiver() {
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
       )
 
-    val marathiLine = context.getString(R.string.tts_marathi_template, taskName)
+    val messageLine =
+      AnnouncementFormatter.formatForLanguage(context, language, userName, taskName, voiceGender)
     val contentText =
-      if (taskNotes.isNotBlank()) "$marathiLine\n$taskNotes" else marathiLine
+      if (taskNotes.isNotBlank()) "$messageLine\n$taskNotes" else messageLine
 
     val notification =
       NotificationCompat.Builder(context, NOTIFICATION_CHANNEL_ID)
         .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
         .setContentTitle(taskName)
-        .setContentText(marathiLine)
+        .setContentText(messageLine)
         .setStyle(NotificationCompat.BigTextStyle().bigText(contentText))
         .setPriority(NotificationCompat.PRIORITY_HIGH)
         .setCategory(NotificationCompat.CATEGORY_ALARM)

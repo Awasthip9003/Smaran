@@ -13,10 +13,13 @@
     <!-- Reschedule pending exact alarms after device reboot -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
-    <!-- Allow querying installed Text-to-Speech engines on Android 11+ -->
+    <!-- Allow querying installed Text-to-Speech and Speech Recognition engines on Android 11+ -->
     <queries>
         <intent>
             <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+        <intent>
+            <action android:name="android.speech.action.RECOGNIZE_SPEECH" />
         </intent>
     </queries>
 
