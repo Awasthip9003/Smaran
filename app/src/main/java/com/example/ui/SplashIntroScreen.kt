@@ -158,7 +158,7 @@ fun SplashIntroScreen(
           verticalArrangement = Arrangement.Center,
         ) {
           Text(
-            text = strings.appTitle.uppercase(),
+            text = strings.appTitle,
             style = MaterialTheme.typography.headlineLarge,
             fontWeight = FontWeight.ExtraBold,
             color = Color.White,

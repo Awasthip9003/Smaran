@@ -231,6 +231,7 @@ class VoiceSpeaker(context: Context) {
     val gender: VoiceGender,
     val preferredVoiceName: String,
     val onStatus: ((String) -> Unit)?,
+    val rawText: String? = null,
   )
 
   private var pendingSpeech: PendingSpeech? = null
@@ -251,14 +252,24 @@ class VoiceSpeaker(context: Context) {
           onVoicesLoadedListener?.invoke(VoiceSelector.listAvailableVoices(engine))
           pendingSpeech?.let { req ->
             pendingSpeech = null
-            speakTask(
-              taskTitle = req.title,
-              userName = req.userName,
-              language = req.language,
-              voiceGender = req.gender,
-              preferredVoiceName = req.preferredVoiceName,
-              onStatus = req.onStatus,
-            )
+            if (req.rawText != null) {
+              speakRawText(
+                rawText = req.rawText,
+                language = req.language,
+                voiceGender = req.gender,
+                preferredVoiceName = req.preferredVoiceName,
+                onStatus = req.onStatus,
+              )
+            } else {
+              speakTask(
+                taskTitle = req.title,
+                userName = req.userName,
+                language = req.language,
+                voiceGender = req.gender,
+                preferredVoiceName = req.preferredVoiceName,
+                onStatus = req.onStatus,
+              )
+            }
           }
         }
       }
@@ -284,31 +295,12 @@ class VoiceSpeaker(context: Context) {
     if (!isReady) {
       pendingSpeech =
         PendingSpeech(taskTitle, userName, language, voiceGender, preferredVoiceName, onStatus)
-      onStatus?.invoke("Initializing voice engine…")
+      onStatus?.invoke(initializingMessage(language))
       return
     }
     val engine = tts ?: return
 
-    val desiredLocale =
-      when (language) {
-        AppLanguage.MARATHI -> Locale("mr", "IN")
-        AppLanguage.HINDI -> Locale("hi", "IN")
-        AppLanguage.ENGLISH -> Locale.ENGLISH
-      }
-
-    val langResult = engine.setLanguage(desiredLocale)
-    val effectiveLanguage =
-      if (
-        language != AppLanguage.ENGLISH &&
-          (langResult == TextToSpeech.LANG_MISSING_DATA ||
-            langResult == TextToSpeech.LANG_NOT_SUPPORTED)
-      ) {
-        engine.setLanguage(Locale.ENGLISH)
-        AppLanguage.ENGLISH
-      } else {
-        language
-      }
-
+    val effectiveLanguage = applyDesiredLanguage(engine, language)
     val text =
       AnnouncementFormatter.formatForLanguage(
         context = appContext,
@@ -317,7 +309,62 @@ class VoiceSpeaker(context: Context) {
         taskName = taskTitle,
         voiceGender = voiceGender,
       )
+    speakInternal(engine, text, effectiveLanguage, voiceGender, preferredVoiceName, onStatus)
+  }
 
+  fun speakRawText(
+    rawText: String,
+    language: AppLanguage = AppLanguage.MARATHI,
+    voiceGender: VoiceGender = VoiceGender.FEMALE,
+    preferredVoiceName: String = "",
+    onStatus: ((String) -> Unit)? = null,
+  ) {
+    if (!isReady) {
+      pendingSpeech =
+        PendingSpeech("", "", language, voiceGender, preferredVoiceName, onStatus, rawText = rawText)
+      onStatus?.invoke(initializingMessage(language))
+      return
+    }
+    val engine = tts ?: return
+    val effectiveLanguage = applyDesiredLanguage(engine, language)
+    speakInternal(engine, rawText, effectiveLanguage, voiceGender, preferredVoiceName, onStatus)
+  }
+
+  private fun initializingMessage(language: AppLanguage): String =
+    when (language) {
+      AppLanguage.MARATHI -> "आवाज सुरू होत आहे…"
+      AppLanguage.HINDI -> "आवाज़ शुरू हो रही है…"
+      AppLanguage.ENGLISH -> "Initializing voice engine…"
+    }
+
+  private fun applyDesiredLanguage(engine: TextToSpeech, language: AppLanguage): AppLanguage {
+    val desiredLocale =
+      when (language) {
+        AppLanguage.MARATHI -> Locale("mr", "IN")
+        AppLanguage.HINDI -> Locale("hi", "IN")
+        AppLanguage.ENGLISH -> Locale.ENGLISH
+      }
+    val langResult = engine.setLanguage(desiredLocale)
+    return if (
+      language != AppLanguage.ENGLISH &&
+        (langResult == TextToSpeech.LANG_MISSING_DATA ||
+          langResult == TextToSpeech.LANG_NOT_SUPPORTED)
+    ) {
+      engine.setLanguage(Locale.ENGLISH)
+      AppLanguage.ENGLISH
+    } else {
+      language
+    }
+  }
+
+  private fun speakInternal(
+    engine: TextToSpeech,
+    text: String,
+    effectiveLanguage: AppLanguage,
+    voiceGender: VoiceGender,
+    preferredVoiceName: String,
+    onStatus: ((String) -> Unit)?,
+  ) {
     VoiceSelector.applyVoicePreference(
       engine = engine,
       targetLanguageCode = effectiveLanguage.code,
@@ -328,14 +375,22 @@ class VoiceSpeaker(context: Context) {
     engine.setOnUtteranceProgressListener(
       object : UtteranceProgressListener() {
         override fun onStart(utteranceId: String?) {
-          val genderTag = if (voiceGender == VoiceGender.MALE) "Male" else "Female"
-          val langName =
+          val statusMsg =
             when (effectiveLanguage) {
-              AppLanguage.MARATHI -> "Marathi"
-              AppLanguage.HINDI -> "Hindi"
-              AppLanguage.ENGLISH -> "English"
+              AppLanguage.MARATHI -> {
+                val g = if (voiceGender == VoiceGender.MALE) "पुरुष आवाज" else "महिला आवाज"
+                "मराठीत बोलत आहे ($g)"
+              }
+              AppLanguage.HINDI -> {
+                val g = if (voiceGender == VoiceGender.MALE) "पुरुष आवाज़" else "महिला आवाज़"
+                "हिंदी में बोल रहे हैं ($g)"
+              }
+              AppLanguage.ENGLISH -> {
+                val g = if (voiceGender == VoiceGender.MALE) "Male" else "Female"
+                "Speaking English ($g)"
+              }
             }
-          onStatus?.invoke("Speaking $langName ($genderTag)")
+          onStatus?.invoke(statusMsg)
         }
 
         override fun onDone(utteranceId: String?) = Unit

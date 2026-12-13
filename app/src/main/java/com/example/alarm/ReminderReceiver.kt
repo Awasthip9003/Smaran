@@ -24,8 +24,10 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
+import com.example.data.AppDatabase
 import com.example.data.AppLanguage
 import com.example.data.SettingsPreferences
+import com.example.data.TaskEntity
 import com.example.data.VoiceGender
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
@@ -96,6 +98,26 @@ class ReminderReceiver : BroadcastReceiver() {
       val userName = settings?.userName.orEmpty()
       val voiceGender = settings?.voiceGender ?: VoiceGender.FEMALE
       val preferredVoiceName = settings?.preferredVoiceName.orEmpty()
+
+      if (taskId.isNotBlank()) {
+        runCatching {
+          val dao = AppDatabase.getInstance(appContext).taskDao()
+          val task = dao.getTaskById(taskId)
+          if (task != null && task.isDailyRepeat && !task.pendingDelete) {
+            val nextMillis = TaskEntity.nextDailyTriggerMillis(task.triggerAtMillis)
+            val rolledTask =
+              task.copy(
+                triggerAtMillis = nextMillis,
+                isCompleted = false,
+                isSkipped = false,
+                isSynced = false,
+                updatedAtMillis = System.currentTimeMillis(),
+              )
+            dao.upsert(rolledTask)
+            AlarmScheduler(appContext).schedule(rolledTask)
+          }
+        }
+      }
 
       showReminderNotification(
         context = appContext,

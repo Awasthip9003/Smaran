@@ -77,16 +77,41 @@ import com.example.ui.theme.HeroStartDark
 import com.example.ui.theme.HeroStartLight
 import com.example.ui.theme.PeachSpark
 
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.material.icons.rounded.Cake
+import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.SelectableDates
+import androidx.compose.material3.rememberDatePickerState
+import com.example.data.SyncSettings
+import com.example.panchang.RashiBhavishyaEngine
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+import androidx.compose.runtime.mutableIntStateOf
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun UserNameOnboardingScreen(
   language: AppLanguage,
   onSelectLanguage: (AppLanguage) -> Unit,
-  onSaveName: (String) -> Unit,
+  onSaveProfile: (name: String, birthDay: Int, birthMonth: Int, birthYear: Int) -> Unit,
 ) {
   val strings = AppStrings.forLanguage(language)
   val context = LocalContext.current
   val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
   var nameInput by remember { mutableStateOf("") }
+  var birthDay by remember { mutableIntStateOf(0) }
+  var birthMonth by remember { mutableIntStateOf(0) }
+  var birthYear by remember { mutableIntStateOf(0) }
+  var showBirthDatePicker by remember { mutableStateOf(false) }
 
   val heroBrush =
     Brush.verticalGradient(
@@ -311,11 +336,26 @@ fun UserNameOnboardingScreen(
               KeyboardActions(
                 onDone = {
                   if (nameInput.isNotBlank()) {
-                    onSaveName(nameInput.trim())
+                    onSaveProfile(nameInput.trim(), birthDay, birthMonth, birthYear)
                   }
                 }
               ),
             modifier = Modifier.fillMaxWidth().testTag("onboarding_name_input"),
+          )
+
+          BirthDateSelectorCard(
+            birthDay = birthDay,
+            birthMonth = birthMonth,
+            birthYear = birthYear,
+            language = language,
+            strings = strings,
+            onPickDate = { showBirthDatePicker = true },
+            onClearDate = {
+              birthDay = 0
+              birthMonth = 0
+              birthYear = 0
+            },
+            modifier = Modifier.fillMaxWidth().testTag("onboarding_birthdate_card"),
           )
 
           Surface(
@@ -394,7 +434,9 @@ fun UserNameOnboardingScreen(
                       )
                     }
                 )
-                .clickable(enabled = ctaEnabled) { onSaveName(nameInput.trim()) }
+                .clickable(enabled = ctaEnabled) {
+                  onSaveProfile(nameInput.trim(), birthDay, birthMonth, birthYear)
+                }
                 .testTag("onboarding_continue_button"),
           ) {
             Row(
@@ -422,6 +464,22 @@ fun UserNameOnboardingScreen(
         }
       }
     }
+
+    if (showBirthDatePicker) {
+      BirthDatePickerModal(
+        initialDay = birthDay,
+        initialMonth = birthMonth,
+        initialYear = birthYear,
+        strings = strings,
+        onDismiss = { showBirthDatePicker = false },
+        onConfirm = { d, m, y ->
+          birthDay = d
+          birthMonth = m
+          birthYear = y
+          showBirthDatePicker = false
+        },
+      )
+    }
   }
 }
 
@@ -439,15 +497,43 @@ fun AppLanguage.shortBadgeLabel(): String =
     AppLanguage.ENGLISH -> "EN"
   }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun EditUserNameDialog(
-  currentName: String,
-  language: AppLanguage,
+fun UserProfileDialog(
+  settings: SyncSettings,
   onDismiss: () -> Unit,
-  onSave: (String) -> Unit,
+  onSaveProfile:
+    (
+      name: String,
+      birthDay: Int,
+      birthMonth: Int,
+      birthYear: Int,
+      selectedRashiIndex: Int,
+    ) -> Unit,
 ) {
-  val strings = AppStrings.forLanguage(language)
-  var name by remember(currentName) { mutableStateOf(currentName) }
+  val strings = AppStrings.forLanguage(settings.language)
+  var name by remember(settings.userName) { mutableStateOf(settings.userName) }
+  var birthDay by remember(settings.birthDay) { mutableIntStateOf(settings.birthDay) }
+  var birthMonth by remember(settings.birthMonth) { mutableIntStateOf(settings.birthMonth) }
+  var birthYear by remember(settings.birthYear) { mutableIntStateOf(settings.birthYear) }
+  var rashiIndex by remember(settings.selectedRashiIndex) {
+    mutableIntStateOf(settings.selectedRashiIndex)
+  }
+  var showDatePicker by remember { mutableStateOf(false) }
+
+  val allRashis = remember(settings.language) {
+    RashiBhavishyaEngine.getAllRashis(settings.language)
+  }
+  val previewProfile =
+    remember(name, birthDay, birthMonth, birthYear, rashiIndex) {
+      settings.copy(
+        userName = name,
+        birthDay = birthDay,
+        birthMonth = birthMonth,
+        birthYear = birthYear,
+        selectedRashiIndex = rashiIndex,
+      )
+    }
 
   AlertDialog(
     onDismissRequest = onDismiss,
@@ -455,7 +541,7 @@ fun EditUserNameDialog(
     icon = {
       Box(
         modifier =
-          Modifier.size(48.dp)
+          Modifier.size(50.dp)
             .clip(CircleShape)
             .background(Brush.linearGradient(listOf(HeroStartLight, HeroMidLight))),
         contentAlignment = Alignment.Center,
@@ -467,23 +553,134 @@ fun EditUserNameDialog(
         )
       }
     },
-    title = { Text(text = strings.editNameTitle, fontWeight = FontWeight.Bold) },
+    title = { Text(text = strings.profileTitle, fontWeight = FontWeight.Bold) },
     text = {
-      OutlinedTextField(
-        value = name,
-        onValueChange = { name = it },
-        label = { Text(strings.userNameFieldLabel) },
-        placeholder = { Text(strings.userNameFieldPlaceholder) },
-        singleLine = true,
-        shape = RoundedCornerShape(14.dp),
-        modifier = Modifier.fillMaxWidth().testTag("edit_name_input"),
-      )
+      Column(
+        modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        OutlinedTextField(
+          value = name,
+          onValueChange = { name = it },
+          label = { Text(strings.userNameFieldLabel) },
+          placeholder = { Text(strings.userNameFieldPlaceholder) },
+          singleLine = true,
+          shape = RoundedCornerShape(14.dp),
+          modifier = Modifier.fillMaxWidth().testTag("edit_name_input"),
+        )
+
+        BirthDateSelectorCard(
+          birthDay = birthDay,
+          birthMonth = birthMonth,
+          birthYear = birthYear,
+          language = settings.language,
+          strings = strings,
+          onPickDate = { showDatePicker = true },
+          onClearDate = {
+            birthDay = 0
+            birthMonth = 0
+            birthYear = 0
+          },
+          modifier = Modifier.fillMaxWidth().testTag("profile_birthdate_card"),
+        )
+
+        val daysLeft = previewProfile.daysUntilBirthday()
+        if (previewProfile.isBirthdayToday()) {
+          Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.primaryContainer,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Row(
+              modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.Cake,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(18.dp),
+              )
+              Text(
+                text = strings.birthdayTodayBadge,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
+              )
+            }
+          }
+        } else if (daysLeft != null) {
+          Text(
+            text = strings.birthdayCountdownMsg(daysLeft),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.secondary,
+            fontWeight = FontWeight.SemiBold,
+          )
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.Star,
+              contentDescription = null,
+              tint = MaterialTheme.colorScheme.primary,
+              modifier = Modifier.size(16.dp),
+            )
+            Text(
+              text = strings.yourRashiLabel,
+              style = MaterialTheme.typography.labelLarge,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+          Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            allRashis.forEach { rashi ->
+              val selected = rashi.index == rashiIndex
+              Surface(
+                shape = RoundedCornerShape(999.dp),
+                color =
+                  if (selected) MaterialTheme.colorScheme.primaryContainer
+                  else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                border =
+                  BorderStroke(
+                    width = if (selected) 1.5.dp else 1.dp,
+                    color =
+                      if (selected) MaterialTheme.colorScheme.primary
+                      else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
+                  ),
+                modifier =
+                  Modifier.clip(RoundedCornerShape(999.dp))
+                    .clickable { rashiIndex = rashi.index }
+                    .minimumInteractiveComponentSize()
+                    .testTag("profile_rashi_${rashi.index}"),
+              ) {
+                Text(
+                  text = "${rashi.symbol} ${rashi.shortName}",
+                  style = MaterialTheme.typography.labelMedium,
+                  fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                  color =
+                    if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+                    else MaterialTheme.colorScheme.onSurface,
+                  modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                )
+              }
+            }
+          }
+        }
+      }
     },
     confirmButton = {
       Button(
-        onClick = { onSave(name.trim()) },
+        onClick = { onSaveProfile(name.trim(), birthDay, birthMonth, birthYear, rashiIndex) },
         enabled = name.isNotBlank(),
-        modifier = Modifier.testTag("save_name_button"),
+        modifier = Modifier.testTag("save_profile_button"),
       ) {
         Text(strings.saveBtn)
       }
@@ -492,4 +689,189 @@ fun EditUserNameDialog(
       TextButton(onClick = onDismiss) { Text(strings.cancel) }
     },
   )
+
+  if (showDatePicker) {
+    BirthDatePickerModal(
+      initialDay = birthDay,
+      initialMonth = birthMonth,
+      initialYear = birthYear,
+      strings = strings,
+      onDismiss = { showDatePicker = false },
+      onConfirm = { d, m, y ->
+        birthDay = d
+        birthMonth = m
+        birthYear = y
+        showDatePicker = false
+      },
+    )
+  }
+}
+
+@Composable
+private fun BirthDateSelectorCard(
+  birthDay: Int,
+  birthMonth: Int,
+  birthYear: Int,
+  language: AppLanguage,
+  strings: UiStrings,
+  onPickDate: () -> Unit,
+  onClearDate: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val formattedDate =
+    remember(birthDay, birthMonth, birthYear, language) {
+      if (birthDay in 1..31 && birthMonth in 1..12) {
+        val locale =
+          when (language) {
+            AppLanguage.MARATHI -> Locale("mr", "IN")
+            AppLanguage.HINDI -> Locale("hi", "IN")
+            AppLanguage.ENGLISH -> Locale.ENGLISH
+          }
+        val cal =
+          Calendar.getInstance().apply {
+            set(Calendar.YEAR, if (birthYear >= 1900) birthYear else 2000)
+            set(Calendar.MONTH, birthMonth - 1)
+            set(Calendar.DAY_OF_MONTH, birthDay.coerceAtMost(getActualMaximum(Calendar.DAY_OF_MONTH)))
+          }
+        val pattern = if (birthYear >= 1900) "dd MMM yyyy" else "dd MMM"
+        SimpleDateFormat(pattern, locale).format(Date(cal.timeInMillis))
+      } else {
+        null
+      }
+    }
+
+  Surface(
+    shape = RoundedCornerShape(14.dp),
+    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+    modifier =
+      modifier
+        .clip(RoundedCornerShape(14.dp))
+        .clickable(onClick = onPickDate)
+        .minimumInteractiveComponentSize(),
+  ) {
+    Row(
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+      Icon(
+        imageVector = Icons.Rounded.Cake,
+        contentDescription = strings.birthDateLabel,
+        tint = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.size(20.dp),
+      )
+      Column(modifier = Modifier.weight(1f)) {
+        Text(
+          text = strings.birthDateLabel,
+          style = MaterialTheme.typography.labelSmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+          text = formattedDate ?: strings.birthDatePlaceholder,
+          style = MaterialTheme.typography.bodyMedium,
+          fontWeight = if (formattedDate != null) FontWeight.SemiBold else FontWeight.Normal,
+          color =
+            if (formattedDate != null) MaterialTheme.colorScheme.onSurface
+            else MaterialTheme.colorScheme.onSurfaceVariant,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+      if (formattedDate != null) {
+        IconButton(
+          onClick = onClearDate,
+          modifier = Modifier.size(36.dp).testTag("clear_birthdate_button"),
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.Close,
+            contentDescription = strings.clearDateBtn,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(18.dp),
+          )
+        }
+      } else {
+        Icon(
+          imageVector = Icons.Rounded.CalendarMonth,
+          contentDescription = strings.setDate,
+          tint = MaterialTheme.colorScheme.primary,
+          modifier = Modifier.size(18.dp),
+        )
+      }
+    }
+  }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun BirthDatePickerModal(
+  initialDay: Int,
+  initialMonth: Int,
+  initialYear: Int,
+  strings: UiStrings,
+  onDismiss: () -> Unit,
+  onConfirm: (day: Int, month: Int, year: Int) -> Unit,
+) {
+  val initialUtcMillis =
+    remember(initialDay, initialMonth, initialYear) {
+      val utc = Calendar.getInstance(TimeZone.getTimeZone("UTC"))
+      if (initialDay in 1..31 && initialMonth in 1..12) {
+        utc.set(Calendar.YEAR, if (initialYear >= 1900) initialYear else 1998)
+        utc.set(Calendar.MONTH, initialMonth - 1)
+        utc.set(
+          Calendar.DAY_OF_MONTH,
+          initialDay.coerceAtMost(utc.getActualMaximum(Calendar.DAY_OF_MONTH)),
+        )
+      } else {
+        utc.set(Calendar.YEAR, 1998)
+        utc.set(Calendar.MONTH, Calendar.JANUARY)
+        utc.set(Calendar.DAY_OF_MONTH, 1)
+      }
+      utc.set(Calendar.HOUR_OF_DAY, 0)
+      utc.set(Calendar.MINUTE, 0)
+      utc.set(Calendar.SECOND, 0)
+      utc.set(Calendar.MILLISECOND, 0)
+      utc.timeInMillis
+    }
+
+  val nowMillis = remember { System.currentTimeMillis() }
+  val datePickerState =
+    rememberDatePickerState(
+      initialSelectedDateMillis = initialUtcMillis,
+      selectableDates =
+        object : SelectableDates {
+          override fun isSelectableDate(utcTimeMillis: Long): Boolean = utcTimeMillis <= nowMillis
+        },
+    )
+
+  DatePickerDialog(
+    onDismissRequest = onDismiss,
+    confirmButton = {
+      TextButton(
+        onClick = {
+          val selectedMillis = datePickerState.selectedDateMillis
+          if (selectedMillis != null) {
+            val utcCal =
+              Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+                timeInMillis = selectedMillis
+              }
+            onConfirm(
+              utcCal.get(Calendar.DAY_OF_MONTH),
+              utcCal.get(Calendar.MONTH) + 1,
+              utcCal.get(Calendar.YEAR),
+            )
+          } else {
+            onDismiss()
+          }
+        }
+      ) {
+        Text(strings.setDate)
+      }
+    },
+    dismissButton = {
+      TextButton(onClick = onDismiss) { Text(strings.cancel) }
+    },
+  ) {
+    DatePicker(state = datePickerState)
+  }
 }

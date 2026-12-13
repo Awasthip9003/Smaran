@@ -3,6 +3,7 @@ package com.example.ui
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.speech.RecognizerIntent
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -27,12 +28,21 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.AccessTime
+import androidx.compose.material.icons.rounded.Cake
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.Medication
 import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.SelfImprovement
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.DatePicker
@@ -42,8 +52,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
@@ -51,6 +64,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.rememberTimePickerState
+import java.util.TimeZone
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -72,6 +86,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.example.alarm.AnnouncementFormatter
 import com.example.alarm.VoiceTaskParser
 import com.example.data.AppLanguage
+import com.example.data.TaskCategory
 import com.example.data.TaskEntity
 import com.example.data.VoiceGender
 import com.example.ui.theme.CoralAccentEnd
@@ -99,22 +114,40 @@ fun AddTaskSheet(
   prefilledTitle: String = "",
   prefilledTriggerAtMillis: Long? = null,
   onVoiceMessage: (String) -> Unit = {},
+  onDeleteTask: ((TaskEntity) -> Unit)? = null,
   onDismiss: () -> Unit,
-  onSave: (existingId: String?, title: String, notes: String, triggerAtMillis: Long) -> Unit,
+  onSave:
+    (
+      existingId: String?,
+      title: String,
+      notes: String,
+      triggerAtMillis: Long,
+      category: TaskCategory,
+      isDailyRepeat: Boolean,
+    ) -> Unit,
 ) {
   val context = LocalContext.current
   val strings = AppStrings.forLanguage(language)
-  val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
   var title by remember(editingTask, prefilledTitle) {
     mutableStateOf(editingTask?.title ?: prefilledTitle)
   }
   var notes by remember(editingTask) { mutableStateOf(editingTask?.notes ?: "") }
+  var selectedCategory by remember(editingTask, prefilledTitle) {
+    mutableStateOf(
+      editingTask?.taskCategory ?: TaskCategory.inferFromText(prefilledTitle)
+    )
+  }
+  var categoryManuallyPicked by remember(editingTask) { mutableStateOf(editingTask != null) }
+  var isDailyRepeat by remember(editingTask) { mutableStateOf(editingTask?.isDailyRepeat ?: false) }
   var triggerMillis by remember(editingTask, prefilledTriggerAtMillis) {
     mutableLongStateOf(
       editingTask?.triggerAtMillis
         ?: prefilledTriggerAtMillis
         ?: (System.currentTimeMillis() + 5 * 60_000L)
     )
+  }
+  var scheduleModified by remember(editingTask, prefilledTriggerAtMillis) {
+    mutableStateOf(prefilledTriggerAtMillis != null && editingTask == null)
   }
   var timeDetectedBanner by remember(editingTask, prefilledTriggerAtMillis) {
     mutableStateOf(prefilledTriggerAtMillis != null && editingTask == null)
@@ -123,6 +156,44 @@ fun AddTaskSheet(
 
   var showDatePicker by remember { mutableStateOf(false) }
   var showTimePicker by remember { mutableStateOf(false) }
+  var showUnsavedDialog by remember { mutableStateOf(false) }
+
+  val hasUnsavedChanges =
+    if (editingTask == null) {
+      title.isNotBlank() ||
+        notes.isNotBlank() ||
+        scheduleModified ||
+        categoryManuallyPicked ||
+        isDailyRepeat
+    } else {
+      title.trim() != editingTask.title ||
+        notes.trim() != editingTask.notes ||
+        triggerMillis != editingTask.triggerAtMillis ||
+        selectedCategory != editingTask.taskCategory ||
+        isDailyRepeat != editingTask.isDailyRepeat
+    }
+  val latestHasUnsavedChanges by androidx.compose.runtime.rememberUpdatedState(hasUnsavedChanges)
+
+  fun handleAttemptClose() {
+    if (hasUnsavedChanges) {
+      showUnsavedDialog = true
+    } else {
+      onDismiss()
+    }
+  }
+
+  val sheetState =
+    rememberModalBottomSheetState(
+      skipPartiallyExpanded = true,
+      confirmValueChange = { target ->
+        if (target == SheetValue.Hidden && latestHasUnsavedChanges) {
+          showUnsavedDialog = true
+          false
+        } else {
+          true
+        }
+      },
+    )
 
   val speechLauncher =
     rememberLauncherForActivityResult(
@@ -141,8 +212,12 @@ fun AddTaskSheet(
           } else {
             val parsed = VoiceTaskParser.parseSpokenTask(spoken)
             title = parsed.title
+            if (!categoryManuallyPicked) {
+              selectedCategory = TaskCategory.inferFromText("${parsed.title} $notes")
+            }
             if (parsed.triggerAtMillis != null) {
               triggerMillis = parsed.triggerAtMillis
+              scheduleModified = true
               timeDetectedBanner = true
               onVoiceMessage(strings.speakTimeDetectedBanner)
             }
@@ -167,10 +242,14 @@ fun AddTaskSheet(
   val timeFormatter = remember { SimpleDateFormat("hh:mm a", Locale.getDefault()) }
 
   ModalBottomSheet(
-    onDismissRequest = onDismiss,
+    onDismissRequest = { handleAttemptClose() },
     sheetState = sheetState,
+    properties = ModalBottomSheetProperties(shouldDismissOnBackPress = false),
     containerColor = MaterialTheme.colorScheme.surface,
   ) {
+    BackHandler(enabled = !showDatePicker && !showTimePicker && !showUnsavedDialog) {
+      handleAttemptClose()
+    }
     Column(
       modifier =
         Modifier.fillMaxWidth()
@@ -180,11 +259,29 @@ fun AddTaskSheet(
           .padding(bottom = 24.dp),
       verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-      Text(
-        text = if (editingTask == null) strings.sheetTitleNew else strings.sheetTitleEdit,
-        style = MaterialTheme.typography.headlineSmall,
-        color = MaterialTheme.colorScheme.onSurface,
-      )
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Text(
+          text = if (editingTask == null) strings.sheetTitleNew else strings.sheetTitleEdit,
+          style = MaterialTheme.typography.headlineSmall,
+          color = MaterialTheme.colorScheme.onSurface,
+        )
+        if (editingTask != null && onDeleteTask != null) {
+          IconButton(
+            onClick = { onDeleteTask(editingTask) },
+            modifier = Modifier.minimumInteractiveComponentSize().testTag("sheet_delete_task_button"),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.DeleteOutline,
+              contentDescription = strings.deleteBtn,
+              tint = MaterialTheme.colorScheme.error,
+            )
+          }
+        }
+      }
 
       Surface(
         shape = RoundedCornerShape(18.dp),
@@ -232,6 +329,65 @@ fun AddTaskSheet(
         }
       }
 
+      if (editingTask == null) {
+        Surface(
+          shape = RoundedCornerShape(14.dp),
+          color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.65f),
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.35f)),
+          modifier =
+            Modifier.fillMaxWidth()
+              .clip(RoundedCornerShape(14.dp))
+              .clickable {
+                title = strings.yogaPresetTitle
+                selectedCategory = TaskCategory.YOGA
+                categoryManuallyPicked = true
+                isDailyRepeat = true
+                val now = System.currentTimeMillis()
+                val nextMorning =
+                  Calendar.getInstance().apply {
+                    timeInMillis = now
+                    set(Calendar.HOUR_OF_DAY, 6)
+                    set(Calendar.MINUTE, 30)
+                    set(Calendar.SECOND, 0)
+                    set(Calendar.MILLISECOND, 0)
+                    if (timeInMillis <= now + 60_000L) {
+                      add(Calendar.DAY_OF_MONTH, 1)
+                    }
+                  }
+                triggerMillis = nextMorning.timeInMillis
+                scheduleModified = true
+              }
+              .minimumInteractiveComponentSize()
+              .testTag("yoga_meditation_preset_chip"),
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.SelfImprovement,
+              contentDescription = strings.yogaPresetLabel,
+              tint = MaterialTheme.colorScheme.tertiary,
+              modifier = Modifier.size(22.dp),
+            )
+            Text(
+              text = strings.yogaPresetLabel,
+              style = MaterialTheme.typography.labelLarge,
+              fontWeight = FontWeight.Bold,
+              color = MaterialTheme.colorScheme.onTertiaryContainer,
+              modifier = Modifier.weight(1f),
+            )
+            Text(
+              text = "06:30 AM",
+              style = MaterialTheme.typography.labelMedium,
+              fontWeight = FontWeight.SemiBold,
+              color = MaterialTheme.colorScheme.tertiary,
+            )
+          }
+        }
+      }
+
       if (timeDetectedBanner) {
         Surface(
           shape = RoundedCornerShape(12.dp),
@@ -261,7 +417,12 @@ fun AddTaskSheet(
 
       OutlinedTextField(
         value = title,
-        onValueChange = { title = it },
+        onValueChange = { updatedTitle ->
+          title = updatedTitle
+          if (!categoryManuallyPicked) {
+            selectedCategory = TaskCategory.inferFromText("$updatedTitle $notes")
+          }
+        },
         label = { Text(strings.taskNameLabel) },
         placeholder = { Text(strings.taskNamePlaceholder, maxLines = 1) },
         trailingIcon = {
@@ -306,6 +467,73 @@ fun AddTaskSheet(
       )
 
       Text(
+        text = strings.categoryFieldLabel,
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+
+      Row(
+        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        listOf(
+            Triple(TaskCategory.MEDICATION, strings.catMedication, Icons.Rounded.Medication),
+            Triple(TaskCategory.YOGA, strings.catYoga, Icons.Rounded.SelfImprovement),
+            Triple(TaskCategory.STUDY, strings.catStudy, Icons.AutoMirrored.Rounded.MenuBook),
+            Triple(TaskCategory.MEETING, strings.catMeeting, Icons.Rounded.Groups),
+            Triple(TaskCategory.BIRTHDAY, strings.catBirthday, Icons.Rounded.Cake),
+            Triple(TaskCategory.GENERAL, strings.catGeneral, Icons.Rounded.NotificationsActive),
+          )
+          .forEach { (cat, label, icon) ->
+            val selected = selectedCategory == cat
+            Surface(
+              shape = RoundedCornerShape(999.dp),
+              color =
+                if (selected) MaterialTheme.colorScheme.primaryContainer
+                else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+              border =
+                BorderStroke(
+                  width = if (selected) 1.5.dp else 1.dp,
+                  color =
+                    if (selected) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f),
+                ),
+              modifier =
+                Modifier.clip(RoundedCornerShape(999.dp))
+                  .clickable {
+                    selectedCategory = cat
+                    categoryManuallyPicked = true
+                  }
+                  .minimumInteractiveComponentSize()
+                  .testTag("sheet_category_${cat.name.lowercase()}"),
+            ) {
+              Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+              ) {
+                Icon(
+                  imageVector = icon,
+                  contentDescription = label,
+                  tint =
+                    if (selected) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                  modifier = Modifier.size(16.dp),
+                )
+                Text(
+                  text = label,
+                  style = MaterialTheme.typography.labelLarge,
+                  fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                  color =
+                    if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+                    else MaterialTheme.colorScheme.onSurface,
+                )
+              }
+            }
+          }
+      }
+
+      Text(
         text = strings.quickSchedule,
         style = MaterialTheme.typography.labelLarge,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -332,6 +560,7 @@ fun AddTaskSheet(
                       set(Calendar.MILLISECOND, 0)
                     }
                     .timeInMillis
+                scheduleModified = true
               },
               label = { Text(label, maxLines = 1) },
               leadingIcon = {
@@ -364,6 +593,58 @@ fun AddTaskSheet(
           modifier = Modifier.weight(1f).testTag("pick_time_button"),
           onClick = { showTimePicker = true },
         )
+      }
+
+      Surface(
+        shape = RoundedCornerShape(14.dp),
+        color =
+          if (isDailyRepeat) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+          else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+        border =
+          BorderStroke(
+            width = if (isDailyRepeat) 1.3.dp else 1.dp,
+            color =
+              if (isDailyRepeat) MaterialTheme.colorScheme.primary
+              else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f),
+          ),
+        modifier =
+          Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .clickable { isDailyRepeat = !isDailyRepeat }
+            .minimumInteractiveComponentSize()
+            .testTag("daily_repeat_row"),
+      ) {
+        Row(
+          modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.Repeat,
+            contentDescription = strings.dailyRepeatLabel,
+            tint =
+              if (isDailyRepeat) MaterialTheme.colorScheme.primary
+              else MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          Column(modifier = Modifier.weight(1f)) {
+            Text(
+              text = strings.dailyRepeatLabel,
+              style = MaterialTheme.typography.titleSmall,
+              fontWeight = FontWeight.Bold,
+              color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+              text = strings.dailyRepeatDesc,
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+          Switch(
+            checked = isDailyRepeat,
+            onCheckedChange = { isDailyRepeat = it },
+            modifier = Modifier.testTag("daily_repeat_switch"),
+          )
+        }
       }
 
       Surface(
@@ -444,7 +725,14 @@ fun AddTaskSheet(
                   )
               )
               .clickable(enabled = canSave) {
-                onSave(editingTask?.id, title, notes, triggerMillis)
+                onSave(
+                  editingTask?.id,
+                  title,
+                  notes,
+                  triggerMillis,
+                  selectedCategory,
+                  isDailyRepeat,
+                )
               }
               .testTag("save_task_button"),
         ) {
@@ -470,13 +758,17 @@ fun AddTaskSheet(
           onClick = {
             datePickerState.selectedDateMillis?.let { selectedUtcDate ->
               val currentCal = Calendar.getInstance().apply { timeInMillis = triggerMillis }
-              val utcCal = Calendar.getInstance().apply { timeInMillis = selectedUtcDate }
+              val utcCal =
+                Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+                  timeInMillis = selectedUtcDate
+                }
               currentCal.set(
                 utcCal.get(Calendar.YEAR),
                 utcCal.get(Calendar.MONTH),
                 utcCal.get(Calendar.DAY_OF_MONTH),
               )
               triggerMillis = currentCal.timeInMillis
+              scheduleModified = true
             }
             showDatePicker = false
           }
@@ -539,6 +831,7 @@ fun AddTaskSheet(
                     set(Calendar.MILLISECOND, 0)
                   }
                 triggerMillis = updated.timeInMillis
+                scheduleModified = true
                 showTimePicker = false
               }
             ) {
@@ -548,6 +841,62 @@ fun AddTaskSheet(
         }
       }
     }
+  }
+
+  if (showUnsavedDialog) {
+    AlertDialog(
+      onDismissRequest = { showUnsavedDialog = false },
+      title = { Text(text = strings.discardPromptTitle, fontWeight = FontWeight.Bold) },
+      text = { Text(text = strings.discardPromptMessage) },
+      confirmButton = {
+        if (title.isNotBlank()) {
+          Button(
+            onClick = {
+              showUnsavedDialog = false
+              onSave(
+                editingTask?.id,
+                title,
+                notes,
+                triggerMillis,
+                selectedCategory,
+                isDailyRepeat,
+              )
+            },
+            modifier = Modifier.testTag("unsaved_save_button"),
+          ) {
+            Text(strings.saveBtn)
+          }
+        } else {
+          Button(
+            onClick = { showUnsavedDialog = false },
+            modifier = Modifier.testTag("unsaved_keep_editing_button"),
+          ) {
+            Text(strings.keepEditingBtn)
+          }
+        }
+      },
+      dismissButton = {
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+          TextButton(
+            onClick = {
+              showUnsavedDialog = false
+              onDismiss()
+            },
+            modifier = Modifier.testTag("unsaved_discard_button"),
+          ) {
+            Text(strings.discardBtn, color = MaterialTheme.colorScheme.error)
+          }
+          if (title.isNotBlank()) {
+            TextButton(
+              onClick = { showUnsavedDialog = false },
+              modifier = Modifier.testTag("unsaved_keep_editing_button"),
+            ) {
+              Text(strings.keepEditingBtn)
+            }
+          }
+        }
+      },
+    )
   }
 }
 

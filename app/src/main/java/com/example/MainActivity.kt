@@ -10,6 +10,7 @@ import android.os.Bundle
 import android.provider.Settings
 import android.speech.RecognizerIntent
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -21,6 +22,18 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ExitToApp
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TimePicker
+import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -28,6 +41,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -38,16 +54,17 @@ import com.example.alarm.VoiceTaskParser
 import com.example.data.AppLanguage
 import com.example.data.AppThemeMode
 import com.example.data.TaskEntity
+import com.example.panchang.HinduPanchangEngine
+import com.example.panchang.RashiBhavishyaEngine
 import com.example.ui.AddTaskSheet
 import com.example.ui.AppStrings
 import com.example.ui.DeveloperContactScreen
-import com.example.ui.EditUserNameDialog
-import com.example.ui.PreferencesDialog
 import com.example.ui.SheetSyncDialog
 import com.example.ui.SmaranScreen
 import com.example.ui.SplashIntroScreen
 import com.example.ui.TaskViewModel
 import com.example.ui.UserNameOnboardingScreen
+import com.example.ui.UserProfileDialog
 import com.example.ui.VoiceSettingsDialog
 import com.example.ui.theme.SmaranTheme
 
@@ -66,6 +83,7 @@ class MainActivity : ComponentActivity() {
       appContext = applicationContext,
       repository = container.taskRepository,
       alarmScheduler = container.alarmScheduler,
+      newsRepository = container.newsRepository,
     )
   }
 
@@ -75,6 +93,7 @@ class MainActivity : ComponentActivity() {
 
     setContent {
       val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+      val newsUiState by viewModel.newsUiState.collectAsStateWithLifecycle()
       val systemInDark = isSystemInDarkTheme()
       val useDarkTheme =
         when (uiState.syncSettings.themeMode) {
@@ -95,7 +114,8 @@ class MainActivity : ComponentActivity() {
         var showSheetDialog by remember { mutableStateOf(false) }
         var showEditNameDialog by remember { mutableStateOf(false) }
         var showVoiceDialog by remember { mutableStateOf(false) }
-        var showPreferencesDialog by remember { mutableStateOf(false) }
+        var showMorningPanchangTimeDialog by remember { mutableStateOf(false) }
+        var showExitConfirmDialog by remember { mutableStateOf(false) }
         var installedVoices by remember { mutableStateOf<List<TtsVoiceOption>>(emptyList()) }
 
         val voiceSpeaker = remember { VoiceSpeaker(applicationContext) }
@@ -124,10 +144,11 @@ class MainActivity : ComponentActivity() {
             contract = ActivityResultContracts.RequestPermission()
           ) { granted ->
             viewModel.refreshPermissions()
+            val strings = AppStrings.forLanguage(uiState.syncSettings.language)
             if (granted) {
-              viewModel.showMessage("Notification permission granted")
+              viewModel.showMessage(strings.msgNotifGranted)
             } else {
-              viewModel.showMessage("Notifications denied — alarm cards won't appear")
+              viewModel.showMessage(strings.msgNotifDenied)
             }
           }
 
@@ -173,6 +194,14 @@ class MainActivity : ComponentActivity() {
             else -> EntryStage.HOME
           }
 
+        BackHandler(
+          enabled =
+            !showExitConfirmDialog &&
+              (entryStage == EntryStage.SPLASH || entryStage == EntryStage.ONBOARDING_NAME)
+        ) {
+          showExitConfirmDialog = true
+        }
+
         AnimatedContent(
           targetState = entryStage,
           transitionSpec = {
@@ -192,13 +221,22 @@ class MainActivity : ComponentActivity() {
               UserNameOnboardingScreen(
                 language = uiState.syncSettings.language,
                 onSelectLanguage = viewModel::setLanguage,
-                onSaveName = { enteredName -> viewModel.saveUserName(enteredName) },
+                onSaveProfile = { enteredName, bDay, bMonth, bYear ->
+                  viewModel.saveUserProfile(
+                    name = enteredName,
+                    birthDay = bDay,
+                    birthMonth = bMonth,
+                    birthYear = bYear,
+                    selectedRashiIndex = uiState.syncSettings.selectedRashiIndex,
+                  )
+                },
               )
             }
 
             EntryStage.HOME -> {
               SmaranScreen(
                 uiState = uiState,
+                newsUiState = newsUiState,
                 onRequestNotificationPermission = {
                   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -243,6 +281,9 @@ class MainActivity : ComponentActivity() {
                   showAddSheet = true
                 },
                 onToggleComplete = viewModel::toggleTaskCompletion,
+                onSnoozeTask = { task -> viewModel.snoozeTask(task, minutes = 10) },
+                onSkipTask = viewModel::skipTask,
+                onRestoreTask = viewModel::restoreTask,
                 onDeleteTask = viewModel::deleteTask,
                 onSpeakPreview = { taskTitle ->
                   voiceSpeaker.speakTask(
@@ -253,15 +294,109 @@ class MainActivity : ComponentActivity() {
                     preferredVoiceName = uiState.syncSettings.preferredVoiceName,
                   ) { status -> viewModel.showMessage(status) }
                 },
+                onListenPanchang = { info ->
+                  val spokenPanchang =
+                    HinduPanchangEngine.formatMorningVoiceAnnouncement(
+                      info = info,
+                      userName = uiState.syncSettings.userName,
+                      language = uiState.syncSettings.language,
+                    )
+                  voiceSpeaker.speakRawText(
+                    rawText = spokenPanchang,
+                    language = uiState.syncSettings.language,
+                    voiceGender = uiState.syncSettings.voiceGender,
+                    preferredVoiceName = uiState.syncSettings.preferredVoiceName,
+                  ) { status -> viewModel.showMessage(status) }
+                },
+                onSelectRashi = viewModel::setSelectedRashiIndex,
+                onListenRashi = { forecast ->
+                  val spokenRashi =
+                    RashiBhavishyaEngine.formatVoiceSummary(
+                      forecast = forecast,
+                      userName = uiState.syncSettings.userName,
+                      language = uiState.syncSettings.language,
+                    )
+                  voiceSpeaker.speakRawText(
+                    rawText = spokenRashi,
+                    language = uiState.syncSettings.language,
+                    voiceGender = uiState.syncSettings.voiceGender,
+                    preferredVoiceName = uiState.syncSettings.preferredVoiceName,
+                  ) { status -> viewModel.showMessage(status) }
+                },
+                onListenBirthdayWish = {
+                  val wishText =
+                    HinduPanchangEngine.formatBirthdayWishVoice(
+                      userName = uiState.syncSettings.userName,
+                      ageTurning = uiState.syncSettings.ageTurningToday(),
+                      language = uiState.syncSettings.language,
+                    )
+                  voiceSpeaker.speakRawText(
+                    rawText = wishText,
+                    language = uiState.syncSettings.language,
+                    voiceGender = uiState.syncSettings.voiceGender,
+                    preferredVoiceName = uiState.syncSettings.preferredVoiceName,
+                  ) { status -> viewModel.showMessage(status) }
+                },
+                onSelectNewsTopic = viewModel::selectNewsTopic,
+                onRefreshNews = { viewModel.refreshDailyNews(forceRefresh = true) },
+                onListenTopHeadlines = { articles ->
+                  val spokenSummary =
+                    articles.take(5).mapIndexed { index, item -> "${index + 1}. ${item.title}." }
+                      .joinToString(" ")
+                  if (spokenSummary.isNotBlank()) {
+                    voiceSpeaker.speakRawText(
+                      rawText = spokenSummary,
+                      language = uiState.syncSettings.language,
+                      voiceGender = uiState.syncSettings.voiceGender,
+                      preferredVoiceName = uiState.syncSettings.preferredVoiceName,
+                    ) { status -> viewModel.showMessage(status) }
+                  }
+                },
+                onListenNewsText = { text ->
+                  voiceSpeaker.speakRawText(
+                    rawText = text,
+                    language = uiState.syncSettings.language,
+                    voiceGender = uiState.syncSettings.voiceGender,
+                    preferredVoiceName = uiState.syncSettings.preferredVoiceName,
+                  ) { status -> viewModel.showMessage(status) }
+                },
+                onAddNewsReminder = { headline ->
+                  editingTask = null
+                  prefilledTitle = headline.take(90)
+                  prefilledTriggerAtMillis = System.currentTimeMillis() + 60 * 60_000L
+                  showAddSheet = true
+                },
+                onShiftOnThisDayDate = viewModel::shiftOnThisDayDate,
+                onRefreshOnThisDay = {
+                  viewModel.selectOnThisDayDate(
+                    month = newsUiState.onThisDayMonth,
+                    day = newsUiState.onThisDayDay,
+                    forceRefresh = true,
+                  )
+                },
+                onAddFestivalReminder = { festivalTitle, triggerMillis ->
+                  editingTask = null
+                  prefilledTitle = festivalTitle
+                  prefilledTriggerAtMillis = triggerMillis
+                  showAddSheet = true
+                },
+                onToggleMorningPanchang = { enabled ->
+                  viewModel.setMorningPanchangPreference(
+                    enabled = enabled,
+                    hour = uiState.syncSettings.morningPanchangHour,
+                    minute = uiState.syncSettings.morningPanchangMinute,
+                  )
+                },
+                onPickMorningPanchangTime = { showMorningPanchangTimeDialog = true },
                 onOpenSheetSettings = { showSheetDialog = true },
                 onOpenVoiceSettings = { showVoiceDialog = true },
-                onOpenPreferences = { showPreferencesDialog = true },
-                onToggleTheme = { currentlyDark -> viewModel.toggleThemeMode(currentlyDark) },
+                onSelectThemeMode = viewModel::setThemeMode,
                 onEditUserName = { showEditNameDialog = true },
                 onOpenContact = { showContactPage = true },
                 onSyncNow = viewModel::triggerManualSync,
                 onSelectLanguage = viewModel::setLanguage,
                 onDismissBanner = viewModel::clearBannerMessage,
+                onRequestExitApp = { showExitConfirmDialog = true },
               )
 
               if (showAddSheet) {
@@ -273,14 +408,28 @@ class MainActivity : ComponentActivity() {
                   prefilledTitle = prefilledTitle,
                   prefilledTriggerAtMillis = prefilledTriggerAtMillis,
                   onVoiceMessage = viewModel::showMessage,
+                  onDeleteTask = { toDelete ->
+                    viewModel.deleteTask(toDelete)
+                    showAddSheet = false
+                    editingTask = null
+                    prefilledTitle = ""
+                    prefilledTriggerAtMillis = null
+                  },
                   onDismiss = {
                     showAddSheet = false
                     editingTask = null
                     prefilledTitle = ""
                     prefilledTriggerAtMillis = null
                   },
-                  onSave = { existingId, title, notes, triggerAtMillis ->
-                    viewModel.saveTask(existingId, title, notes, triggerAtMillis)
+                  onSave = { existingId, title, notes, triggerAtMillis, category, isDailyRepeat ->
+                    viewModel.saveTask(
+                      existingId = existingId,
+                      title = title,
+                      notes = notes,
+                      triggerAtMillis = triggerAtMillis,
+                      category = category,
+                      isDailyRepeat = isDailyRepeat,
+                    )
                     showAddSheet = false
                     editingTask = null
                     prefilledTitle = ""
@@ -292,6 +441,8 @@ class MainActivity : ComponentActivity() {
               if (showSheetDialog) {
                 SheetSyncDialog(
                   settings = uiState.syncSettings,
+                  pendingSyncCount = uiState.pendingSyncCount,
+                  backgroundSyncState = uiState.backgroundSyncState,
                   onDismiss = { showSheetDialog = false },
                   onSaveAndSync = { url, autoSync ->
                     viewModel.saveSheetSettingsAndSync(url, autoSync)
@@ -302,12 +453,17 @@ class MainActivity : ComponentActivity() {
               }
 
               if (showEditNameDialog) {
-                EditUserNameDialog(
-                  currentName = uiState.syncSettings.userName,
-                  language = uiState.syncSettings.language,
+                UserProfileDialog(
+                  settings = uiState.syncSettings,
                   onDismiss = { showEditNameDialog = false },
-                  onSave = { updatedName ->
-                    viewModel.saveUserName(updatedName)
+                  onSaveProfile = { updatedName, bDay, bMonth, bYear, rashiIndex ->
+                    viewModel.saveUserProfile(
+                      name = updatedName,
+                      birthDay = bDay,
+                      birthMonth = bMonth,
+                      birthYear = bYear,
+                      selectedRashiIndex = rashiIndex,
+                    )
                     showEditNameDialog = false
                   },
                 )
@@ -340,18 +496,6 @@ class MainActivity : ComponentActivity() {
                   },
                 )
               }
-
-              if (showPreferencesDialog) {
-                PreferencesDialog(
-                  settings = uiState.syncSettings,
-                  onSelectThemeMode = viewModel::setThemeMode,
-                  onSelectLanguage = viewModel::setLanguage,
-                  onOpenVoiceSettings = { showVoiceDialog = true },
-                  onEditUserName = { showEditNameDialog = true },
-                  onOpenSheetSettings = { showSheetDialog = true },
-                  onDismiss = { showPreferencesDialog = false },
-                )
-              }
             }
 
             EntryStage.CONTACT -> {
@@ -361,6 +505,83 @@ class MainActivity : ComponentActivity() {
               )
             }
           }
+        }
+
+        if (showMorningPanchangTimeDialog) {
+          val strings = AppStrings.forLanguage(uiState.syncSettings.language)
+          @OptIn(ExperimentalMaterial3Api::class)
+          val timePickerState =
+            rememberTimePickerState(
+              initialHour = uiState.syncSettings.morningPanchangHour,
+              initialMinute = uiState.syncSettings.morningPanchangMinute,
+              is24Hour = false,
+            )
+          @OptIn(ExperimentalMaterial3Api::class)
+          AlertDialog(
+            onDismissRequest = { showMorningPanchangTimeDialog = false },
+            title = { Text(text = strings.panchangMorningAlertTitle, fontWeight = FontWeight.Bold) },
+            text = { TimePicker(state = timePickerState) },
+            confirmButton = {
+              Button(
+                onClick = {
+                  viewModel.setMorningPanchangPreference(
+                    enabled = true,
+                    hour = timePickerState.hour,
+                    minute = timePickerState.minute,
+                  )
+                  showMorningPanchangTimeDialog = false
+                },
+                modifier = Modifier.testTag("confirm_panchang_time_button"),
+              ) {
+                Text(strings.saveBtn)
+              }
+            },
+            dismissButton = {
+              TextButton(onClick = { showMorningPanchangTimeDialog = false }) {
+                Text(strings.cancel)
+              }
+            },
+          )
+        }
+
+        if (showExitConfirmDialog) {
+          val strings = AppStrings.forLanguage(uiState.syncSettings.language)
+          AlertDialog(
+            onDismissRequest = { showExitConfirmDialog = false },
+            icon = {
+              Icon(
+                imageVector = Icons.AutoMirrored.Rounded.ExitToApp,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+              )
+            },
+            title = { Text(text = strings.exitConfirmTitle, fontWeight = FontWeight.Bold) },
+            text = { Text(text = strings.exitConfirmMessage) },
+            confirmButton = {
+              Button(
+                onClick = {
+                  showExitConfirmDialog = false
+                  finish()
+                },
+                colors =
+                  ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                  ),
+                modifier = Modifier.testTag("confirm_exit_app_button"),
+              ) {
+                Text(strings.exitConfirmAction)
+              }
+            },
+            dismissButton = {
+              TextButton(
+                onClick = { showExitConfirmDialog = false },
+                modifier = Modifier.testTag("cancel_exit_app_button"),
+              ) {
+                Text(strings.exitStayAction)
+              }
+            },
+          )
         }
       }
     }

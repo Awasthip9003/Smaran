@@ -19,6 +19,12 @@ interface TaskDao {
   @Query("SELECT * FROM tasks WHERE isSynced = 0 OR pendingDelete = 1")
   suspend fun getPendingSyncTasks(): List<TaskEntity>
 
+  @Query("SELECT COUNT(*) FROM tasks WHERE isSynced = 0 OR pendingDelete = 1")
+  fun observePendingSyncCount(): Flow<Int>
+
+  @Query("UPDATE tasks SET isSynced = 0 WHERE pendingDelete = 0")
+  suspend fun markAllActiveUnsynced()
+
   @Query(
     "SELECT * FROM tasks WHERE pendingDelete = 0 AND isCompleted = 0 AND triggerAtMillis > :nowMillis ORDER BY triggerAtMillis ASC"
   )

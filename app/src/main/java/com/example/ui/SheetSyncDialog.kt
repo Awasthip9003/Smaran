@@ -18,6 +18,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Sync
@@ -49,6 +51,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.example.data.BackgroundSyncState
+import com.example.data.BackgroundSyncStatus
 import com.example.data.SyncSettings
 import com.example.network.GoogleSheetApi
 import com.example.ui.theme.GoldGlow
@@ -58,6 +62,8 @@ import com.example.ui.theme.HeroStartLight
 @Composable
 fun SheetSyncDialog(
   settings: SyncSettings,
+  pendingSyncCount: Int = 0,
+  backgroundSyncState: BackgroundSyncState = BackgroundSyncState(),
   onDismiss: () -> Unit,
   onSaveAndSync: (webAppUrl: String, autoSyncEnabled: Boolean) -> Unit,
   onCopiedMessage: (String) -> Unit,
@@ -115,6 +121,68 @@ fun SheetSyncDialog(
           style = MaterialTheme.typography.bodyMedium,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+
+        // WorkManager Background Backup Status Summary
+        Surface(
+          shape = RoundedCornerShape(14.dp),
+          color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
+          modifier = Modifier.fillMaxWidth().testTag("workmanager_status_card"),
+        ) {
+          Column(
+            modifier = Modifier.fillMaxWidth().padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+          ) {
+            val workerTitle =
+              when {
+                backgroundSyncState.status == BackgroundSyncStatus.RUNNING ->
+                  strings.backupInProgressLabel
+                backgroundSyncState.status == BackgroundSyncStatus.QUEUED ->
+                  strings.backupQueuedLabel
+                backgroundSyncState.status == BackgroundSyncStatus.FAILED ->
+                  strings.backupRetryQueuedLabel
+                settings.sheetWebAppUrl.isNotBlank() && settings.autoSyncEnabled ->
+                  strings.backupWorkerActiveLabel
+                else -> strings.backupWorkerPausedLabel
+              }
+            val queueLine =
+              if (pendingSyncCount > 0) strings.pendingBackupLabel(pendingSyncCount)
+              else strings.allBackedUpLabel
+
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              Icon(
+                imageVector =
+                  if (settings.sheetWebAppUrl.isNotBlank() && pendingSyncCount == 0)
+                    Icons.Rounded.CloudDone
+                  else Icons.Rounded.CloudQueue,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(18.dp),
+              )
+              Text(
+                text = workerTitle,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
+              )
+            }
+            Text(
+              text = queueLine,
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (settings.lastSyncStatus.isNotBlank()) {
+              Text(
+                text = settings.lastSyncStatus,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+              )
+            }
+          }
+        }
 
         OutlinedTextField(
           value = url,
@@ -197,7 +265,7 @@ fun SheetSyncDialog(
                 TextButton(
                   onClick = {
                     clipboardManager.setText(AnnotatedString(GoogleSheetApi.APPS_SCRIPT_TEMPLATE))
-                    onCopiedMessage("Copied Apps Script Code.gs to clipboard")
+                    onCopiedMessage(strings.msgCopiedScript)
                   }
                 ) {
                   Icon(

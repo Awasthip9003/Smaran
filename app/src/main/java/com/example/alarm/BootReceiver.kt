@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.util.Log
 import com.example.data.AppDatabase
+import com.example.data.SettingsPreferences
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -27,6 +28,11 @@ class BootReceiver : BroadcastReceiver() {
         val dao = AppDatabase.getInstance(appContext).taskDao()
         val upcoming = dao.getUpcomingAlarms(System.currentTimeMillis())
         val count = AlarmScheduler(appContext).rescheduleAll(upcoming)
+        val settings = SettingsPreferences(appContext).getCurrentSettings()
+        if (settings.morningPanchangEnabled) {
+          PanchangAlarmScheduler(appContext)
+            .scheduleDaily(settings.morningPanchangHour, settings.morningPanchangMinute)
+        }
         Log.d(TAG, "Rescheduled $count upcoming exact alarms on $action")
       } catch (t: Throwable) {
         Log.e(TAG, "Failed to reschedule alarms on $action", t)

@@ -1,6 +1,7 @@
 package com.example.network
 
 import android.util.Log
+import com.example.BuildConfig
 import com.squareup.moshi.Json
 import com.squareup.moshi.JsonClass
 import com.squareup.moshi.Moshi
@@ -25,6 +26,9 @@ data class SheetTaskDto(
   @Json(name = "triggerAtMillis") val triggerAtMillis: Long,
   @Json(name = "isCompleted") val isCompleted: Boolean = false,
   @Json(name = "updatedAtMillis") val updatedAtMillis: Long = System.currentTimeMillis(),
+  @Json(name = "category") val category: String = "",
+  @Json(name = "isSkipped") val isSkipped: Boolean = false,
+  @Json(name = "isDailyRepeat") val isDailyRepeat: Boolean = false,
 )
 
 @JsonClass(generateAdapter = true)
@@ -66,7 +70,11 @@ class GoogleSheetApi {
 
   private val loggingInterceptor =
     HttpLoggingInterceptor { message -> Log.d(TAG, message) }
-      .apply { level = HttpLoggingInterceptor.Level.BASIC }
+      .apply {
+        level =
+          if (BuildConfig.DEBUG) HttpLoggingInterceptor.Level.BASIC
+          else HttpLoggingInterceptor.Level.NONE
+      }
 
   private val okHttpClient: OkHttpClient =
     OkHttpClient.Builder()
@@ -151,7 +159,7 @@ class GoogleSheetApi {
         let sheet = ss.getSheetByName(SHEET_NAME);
         if (!sheet) {
           sheet = ss.insertSheet(SHEET_NAME);
-          sheet.appendRow(["id", "title", "notes", "triggerAtMillis", "isCompleted", "updatedAtMillis"]);
+          sheet.appendRow(["id", "title", "notes", "triggerAtMillis", "isCompleted", "updatedAtMillis", "category", "isSkipped", "isDailyRepeat"]);
         }
         return sheet;
       }
@@ -169,7 +177,10 @@ class GoogleSheetApi {
             notes: String(row[2] || ""),
             triggerAtMillis: Number(row[3]),
             isCompleted: row[4] === true || row[4] === "true",
-            updatedAtMillis: Number(row[5] || 0)
+            updatedAtMillis: Number(row[5] || 0),
+            category: String(row[6] || ""),
+            isSkipped: row[7] === true || row[7] === "true",
+            isDailyRepeat: row[8] === true || row[8] === "true"
           });
         }
         return ContentService
@@ -192,7 +203,7 @@ class GoogleSheetApi {
         if (payload.action === "delete") {
           if (rowIndex > 0) sheet.deleteRow(rowIndex);
         } else {
-          const values = [task.id, task.title, task.notes || "", task.triggerAtMillis, task.isCompleted, task.updatedAtMillis];
+          const values = [task.id, task.title, task.notes || "", task.triggerAtMillis, task.isCompleted, task.updatedAtMillis, task.category || "GENERAL", Boolean(task.isSkipped), Boolean(task.isDailyRepeat)];
           if (rowIndex > 0) {
             sheet.getRange(rowIndex, 1, 1, values.length).setValues([values]);
           } else {
