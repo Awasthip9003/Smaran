@@ -304,7 +304,7 @@ class ReminderReceiver : BroadcastReceiver() {
 
   companion object {
     private const val TAG = "ReminderReceiver"
-    private const val WAKELOCK_TAG = "Smaran:VoiceReminderWakeLock"
+    private const val WAKELOCK_TAG = "SwarVel:VoiceReminderWakeLock"
     private const val WAKELOCK_TIMEOUT_MS = 30_000L
 
     const val NOTIFICATION_CHANNEL_ID = "smaran_voice_reminders"

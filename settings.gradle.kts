@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "Smaran"
+rootProject.name = "SwarVel"
 
 include(":app")
